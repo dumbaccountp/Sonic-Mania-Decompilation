@@ -559,15 +559,13 @@ void Player_Create(void *data)
                 self->jumpOffset   = TO_FIXED(5);
                 self->stateAbility = Player_JumpAbility_Sonic;
                 self->sensorY      = TO_FIXED(20);
+                // Controls Unchained Peelout switch
+                self->statePeelout = Player_Action_Peelout;
+                for (int32 f = 0; f < 4; ++f) {
+                    SpriteFrame *dst = RSDK.GetFrame(self->aniFrames, ANI_DASH, f + 1);
+                    SpriteFrame *src = RSDK.GetFrame(self->aniFrames, ANI_PEELOUT, f);
 
-                if (globals->medalMods & MEDAL_PEELOUT) {
-                    self->statePeelout = Player_Action_Peelout;
-                    for (int32 f = 0; f < 4; ++f) {
-                        SpriteFrame *dst = RSDK.GetFrame(self->aniFrames, ANI_DASH, f + 1);
-                        SpriteFrame *src = RSDK.GetFrame(self->aniFrames, ANI_PEELOUT, f);
-
-                        *dst = *src;
-                    }
+                    *dst = *src;
                 }
                 break;
 
@@ -577,6 +575,7 @@ void Player_Create(void *data)
                 self->jumpOffset   = TO_FIXED(0);
                 self->stateAbility = Player_JumpAbility_Tails;
                 self->sensorY      = TO_FIXED(16);
+                self->statePeelout = Player_Action_Peelout;
                 break;
 
             case ID_KNUCKLES:
@@ -585,6 +584,7 @@ void Player_Create(void *data)
                 self->jumpOffset   = TO_FIXED(5);
                 self->stateAbility = Player_JumpAbility_Knux;
                 self->sensorY      = TO_FIXED(20);
+                self->statePeelout = Player_Action_Peelout;
                 break;
 
 #if MANIA_USE_PLUS
@@ -594,6 +594,7 @@ void Player_Create(void *data)
                 self->jumpOffset   = TO_FIXED(5);
                 self->stateAbility = Player_JumpAbility_Mighty;
                 self->sensorY      = TO_FIXED(20);
+                self->statePeelout = Player_Action_Peelout;
                 break;
 
             case ID_RAY:
@@ -601,7 +602,8 @@ void Player_Create(void *data)
                 self->tailFrames   = -1;
                 self->jumpOffset   = TO_FIXED(5);
                 self->stateAbility = Player_JumpAbility_Ray;
-                self->sensorY      = TO_FIXED(20);
+                self->sensorY      = TO_FIXED(20);\
+                self->statePeelout = Player_Action_Peelout;
                 break;
 #endif
         }
@@ -3429,11 +3431,6 @@ bool32 Player_SwapMainPlayer(bool32 forceSwap)
     self->hyperRing       = sidekick->hyperRing;
     self->playerID        = sidekick->playerID;
     self->scrollDelay     = 0;
-    // Bug Details:
-    // This line assumes the player always has a camera assigned to them
-    // small problem though-- PhantomRider steals P1's camera!!
-    // this will cause a null pointer dereference for the camera and will crash the game
-    // To fix this crash, add a self->camera check right before this line
     self->camera->state   = Camera_State_FollowXY;
     Player_UpdatePhysicsState(self);
 
@@ -3915,6 +3912,7 @@ void Player_State_Air(void)
                 if (self->velocity.y >= self->jumpCap)
                     StateMachine_Run(self->stateAbility);
                 break;
+                self->jumpAbilityState = 1;  // Controls Unchained roll-off air moves
 
             case ANI_SKID:
                 if (self->skidding <= 0)
@@ -3927,6 +3925,17 @@ void Player_State_Air(void)
 
             default: break;
         }
+
+        // Controls Unchained air curl code
+        if (self->animator.animationID == ANI_AIR_WALK || self->animator.animationID == ANI_RUN || self->animator.animationID == ANI_DASH || self->animator.animationID == ANI_SPRING_TWIRL || self->animator.animationID == ANI_SPRING_DIAGONAL) {
+            if (self->jumpPress) {
+                self->jumpAbilityState = 1;
+                self->state = Player_State_Air;
+                RSDK.PlaySfx(Player->sfxRelease, false, 255);
+                RSDK.SetSpriteAnimation(self->aniFrames, ANI_JUMP, &self->animator, false, 0);
+            }
+        }
+
     }
 }
 void Player_State_Roll(void)
@@ -4068,8 +4077,6 @@ void Player_State_LookUp(void)
         }
     }
     else {
-        Player_HandleGroundMovement();
-
         self->animator.speed = 64;
 
         if (self->animator.frameID == 0 || self->left || self->right)
@@ -4679,6 +4686,15 @@ void Player_State_TailsFlight(void)
                 self->abilityValue = 0;
             }
         }
+
+        // Controls Unchained flight cancel code
+        if (self->down && self->jumpPress) {
+            self->jumpAbilityState = 1;
+            self->state = Player_State_Air;
+            RSDK.PlaySfx(Player->sfxRoll, false, 255);
+            RSDK.SetSpriteAnimation(self->aniFrames, ANI_JUMP, &self->animator, false, 0);
+        }
+
     }
 }
 void Player_State_FlyCarried(void)
@@ -4952,35 +4968,45 @@ void Player_State_KnuxGlideDrop(void)
     RSDK_THIS(Player);
 
     if (self->onGround) {
-        if (!self->timer)
-            RSDK.PlaySfx(Player->sfxLand, false, 255);
+        // Controls Unchained Glide Drop actions code
+        if (self->jumpPress) {
+            self->velocity.x = 0;
+            if (self->down)
+                Player_Action_Spindash();
+            else
+                Player_Action_Jump(self);
+        }
+        else {
+            if (!self->timer)
+                RSDK.PlaySfx(Player->sfxLand, false, 255);
 
-        Player_Gravity_False();
+            Player_Gravity_False();
 
-        if (abs(Zone->autoScrollSpeed) > 0x20000) {
-            if (Zone->autoScrollSpeed <= 0) {
-                self->groundVel  = Zone->autoScrollSpeed + 0x20000;
-                self->velocity.x = Zone->autoScrollSpeed + 0x20000;
+            if (abs(Zone->autoScrollSpeed) > 0x20000) {
+                if (Zone->autoScrollSpeed <= 0) {
+                    self->groundVel  = Zone->autoScrollSpeed + 0x20000;
+                    self->velocity.x = Zone->autoScrollSpeed + 0x20000;
+                }
+                else {
+                    self->groundVel  = Zone->autoScrollSpeed - 0x20000;
+                    self->velocity.x = Zone->autoScrollSpeed - 0x20000;
+                }
+                self->timer = 16;
             }
             else {
-                self->groundVel  = Zone->autoScrollSpeed - 0x20000;
-                self->velocity.x = Zone->autoScrollSpeed - 0x20000;
+                self->groundVel  = 0;
+                self->velocity.x = 0;
+                RSDK.SetSpriteAnimation(self->aniFrames, ANI_GLIDE_LAND, &self->animator, false, 0);
             }
-            self->timer = 16;
-        }
-        else {
-            self->groundVel  = 0;
-            self->velocity.x = 0;
-            RSDK.SetSpriteAnimation(self->aniFrames, ANI_GLIDE_LAND, &self->animator, false, 0);
-        }
 
-        if (self->timer >= 16) {
-            self->state    = Player_State_Ground;
-            self->skidding = 0;
-            self->timer    = 0;
-        }
-        else {
-            self->timer++;
+            if (self->timer >= 16) {
+                self->state    = Player_State_Ground;
+                self->skidding = 0;
+                self->timer    = 0;
+            }
+            else {
+                self->timer++;
+            }
         }
     }
     else {
@@ -5090,7 +5116,7 @@ void Player_State_KnuxWallClimb(void)
             }
 
             self->velocity.y = -0x38000;
-            if (self->underwater == true) {
+            if (self->underwater) {
                 self->velocity.x >>= 1;
                 self->velocity.y >>= 1;
                 self->groundVel >>= 1;
@@ -6117,7 +6143,8 @@ void Player_JumpAbility_Sonic(void)
 
     bool32 dropdashDisabled = self->jumpAbilityState <= 1;
 
-    if (self->jumpAbilityState == 1) {
+    // Controls Unchained roll-off air moves switch
+    if (self->jumpAbilityState <= 1) {
 #if MANIA_USE_PLUS
         if (self->stateInput != Player_Input_P2_AI || (self->up && globals->gameMode != MODE_ENCORE)) {
 #else
@@ -6138,9 +6165,9 @@ void Player_JumpAbility_Sonic(void)
                 else {
                     switch (self->shield) {
                         case SHIELD_NONE:
-                            if (globals->medalMods & MEDAL_INSTASHIELD) {
+                            // Controls Unchained insta-shield switch
+                            if (true) {
                                 self->invincibleTimer  = -8;
-                                self->jumpAbilityState = 0;
                                 RSDK.PlaySfx(Shield->sfxInstaShield, false, 255);
                                 RSDK.ResetEntity(shield, Shield->classID, self);
                                 shield->inkEffect = INK_ADD;
@@ -6218,7 +6245,7 @@ void Player_JumpAbility_Tails(void)
 {
     RSDK_THIS(Player);
 
-    if (self->jumpPress && self->jumpAbilityState == 1
+    if (self->jumpPress
         && (self->stateInput != Player_Input_P2_AI
             || (self->up
 #if MANIA_USE_PLUS
@@ -6251,7 +6278,7 @@ void Player_JumpAbility_Knux(void)
 {
     RSDK_THIS(Player);
 
-    if (self->jumpPress && self->jumpAbilityState == 1
+    if (self->jumpPress
         && (self->stateInput != Player_Input_P2_AI
             || (self->up
 #if MANIA_USE_PLUS
@@ -6295,8 +6322,8 @@ void Player_JumpAbility_Mighty(void)
 {
     RSDK_THIS(Player);
 
-    if (self->jumpAbilityState <= 1) {
-        if (self->jumpPress && self->jumpAbilityState == 1
+    if (true) {
+        if (self->jumpPress
             && (self->stateInput != Player_Input_P2_AI || (self->up && globals->gameMode != MODE_ENCORE))) {
             if (!self->invertGravity) {
                 self->velocity.x >>= 1;
@@ -6328,7 +6355,7 @@ void Player_JumpAbility_Ray(void)
 {
     RSDK_THIS(Player);
 
-    if (self->jumpPress && self->jumpAbilityState == 1
+    if (self->jumpPress
         && (self->stateInput != Player_Input_P2_AI || (self->up && globals->gameMode != MODE_ENCORE))) {
         if (!self->invertGravity) {
             self->jumpAbilityState = 0;
