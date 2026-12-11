@@ -2,8 +2,6 @@ name: Build Mania
 
 on:
   push:
-    branches:
-      - master
 
 env:
   GENERAL_FLAGS: "-DWITH_RSDK=OFF -DCMAKE_BUILD_TYPE=Release"
